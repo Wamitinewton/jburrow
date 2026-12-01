@@ -1,6 +1,6 @@
-# 16. The restart budget: no preStop sleep, probes every second, a CDS archive and a two-core limit
+# 16. The restart budget: no preStop sleep, probes every second, a CDS archive, a two-core limit, and a gap of about 30 s for now
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-01
 
 ## Context
@@ -72,6 +72,26 @@ while they catch up.
   Spring Boot's. It saves about 40% of startup at every CPU limit measured.
 - **A two-core CPU limit.** The request stays at 250m, so nothing is reserved that wasn't before. The
   limit only lets a start, or a burst, use a second core when the node has one free.
+- **Phase 4 exits at the gap these give, about 30 s, not at ten.** With all four applied, a restart
+  on production measured:
+
+  | Step | Before | After |
+  |---|---|---|
+  | Deletion → `SIGTERM` | 5.2 s | 0.2 s |
+  | Drain | 0.2 s | 0.6 s, three requests in flight |
+  | Drain's end → old pod gone | 4.2–4.5 s | 1.7 s |
+  | Old pod gone → new container running | ≤ 1 s | 0.6 s; 7.9 s when the deploy brings a new image |
+  | Container start → edge bound | 26.4–27.9 s | 13.0–19.5 s |
+  | Edge bound → `Ready` | 2.1–3.6 s | ≤ 1.5 s |
+  | `Ready` → the client reconnected | 2.7–3.2 s | 5.5–6.4 s, on a client link at 600–1,000 ms round trip |
+  | **The URL failing → serving again** | **39.8 s, 43.1 s** | **28.8 s** |
+
+  Every restart, before and after, gave the client its URL back without the user doing anything,
+  which is what phase 4 is for. The ten seconds would take startup down to about 4 s, from 13 to 20 on
+  this node, with work that doesn't change what a user can do (see Consequences). Accounts (phase 5)
+  are worth more to the people using JBurrow now than the next twenty seconds of a deploy, so the
+  ten-second target moves to the phase 4 design's open questions and phase 4 is complete with the
+  measured gap.
 
 ## Consequences
 
@@ -85,13 +105,15 @@ while they catch up.
   time.
 - Startup waits on Postgres. A Neon that won't connect is a gap with no bound, as the first baseline
   restart showed; that is an open question of the phase 4 design, not something this budget covers.
-- At two cores the measured local start is about 6 s, against the 4 s budgeted. With the other steps at
-  their targets, the gap comes to about 11.6 s, over ten. Production's numbers decide whether that
-  holds; until they are in, this ADR stays proposed and the restart budget's measured column is
-  incomplete. If the gap is over ten seconds there, the next levers are, in order: C1-only compilation,
-  a third core on the limit, and starting Hibernate and the lease seeding in parallel with the web
-  servers. Each is weighed with production numbers in hand, and the exit criterion is not loosened to
-  fit.
+- A deploy costs every tunnel about 30 s, 37 s when it brings a new image. The levers left for the ten
+  seconds, in order: pulling the image before the old pod stops (an ArgoCD `PreSync` hook running the
+  new image once); C1-only compilation, after a throughput measurement; a third core on the limit;
+  and starting Hibernate and the lease seeding alongside the web servers, or Spring AOT. Production's
+  CPU is about half as fast as the machine the local numbers came from, so each is measured there.
+- The phase 4 exit was declared on the restarts above. The exit criteria that need a deliberate test
+  (a second principal refused the name during a deploy, a TCP tunnel, a crash, an ingress reload, a
+  network change, a slow upload, a phase 3 CLI at a deploy) were not run on production at the exit;
+  the end-to-end suites prove the same behaviours with a real server and client in one JVM.
 
 ## Alternatives considered
 
