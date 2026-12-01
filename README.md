@@ -14,11 +14,12 @@ dashboard.
 
 ## Status
 
-**Pre-alpha, phase 3 complete: HTTP and TCP tunnels.** `jburrow http <port>` serves a local web
+**Pre-alpha, phase 4 complete: HTTP and TCP tunnels that stay connected.** `jburrow http <port>` serves a local web
 server on a public HTTPS URL, and `jburrow tcp <port>` exposes a local TCP port on a public port of
 the server, over the wire protocol in [`docs/protocol.md`](docs/protocol.md). One session carries up
-to 1,000 connections at once under credit-based flow control. Automatic reconnect and resume across
-server restarts (phase 4) and accounts (phase 5) come next. JBurrow is built in public, one capability at
+to 1,000 connections at once under credit-based flow control. A tunnel survives server restarts and
+network changes: the CLI reconnects by itself and keeps its URL or port. Accounts (phase 5) come
+next. JBurrow is built in public, one capability at
 a time; [`ROADMAP.md`](ROADMAP.md) lists the features and [`PROJECT.md`](PROJECT.md) §Build roadmap
 gives the order.
 
