@@ -277,3 +277,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the request's `CLOSE` to the client, instead of from `OPEN`. An upload that takes longer than the
   timeout to arrive is no longer answered `504` while the local service is still reading it; a
   local service that never answers is still cut 60 s after the request ends.
+- The server image starts from a class data sharing archive made at build time by a training run
+  with the new `cds` profile, which refreshes the context without a database and exits before
+  anything binds. The image now runs `java -jar jburrow-server.jar` from Spring Boot's plain extract
+  layout instead of the launcher layout, since the archive only covers classes from the JDK's own
+  class loaders. Startup at one CPU drops by about 40%
+  ([ADR-0016](docs/adr/0016-restart-budget.md)).

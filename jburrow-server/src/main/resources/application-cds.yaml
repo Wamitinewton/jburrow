@@ -1,0 +1,38 @@
+# The image build's class data sharing training run, active with prod as "prod,cds". It refreshes the context and
+# exits before any lifecycle starts, so nothing here is ever connected to or bound: every value only has to pass
+# validation. The build has no database, so Flyway stays off and Hibernate is told the dialect instead of asking.
+spring:
+  datasource:
+    url: jdbc:postgresql://cds.invalid:5432/jburrow
+    username: cds
+    password: cds
+  flyway:
+    enabled: false
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: none
+    properties:
+      hibernate:
+        boot:
+          allow_jdbc_metadata_access: false
+  mail:
+    host: cds.invalid
+    port: 587
+    username: cds
+    password: cds
+
+jburrow:
+  mail:
+    from-address: cds@cds.invalid
+    smoke-test-recipient: ""
+  auth:
+    static-tokens: ""
+  edge:
+    connect-host: connect.cds.invalid
+    trusted-proxies: 127.0.0.1/32
+  tcp:
+    port-range: 20000-20009
+    public-host: tcp.cds.invalid
+  http:
+    domain: cds.invalid

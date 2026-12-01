@@ -445,25 +445,33 @@ and no stream in flight. These are the steps of a production deploy, their targe
 each one. Checkpoint 10 measures each step on production before any target is trusted, and updates
 this table with the measured values.
 
-| Step | Target | Lever |
-|---|---|---|
-| The pod is deleted → `SIGTERM` | 0 s | No `preStop` sleep |
-| Drain, with no stream in flight | < 0.1 s | Ends when streams are done |
-| End sessions, flush leases, stop loops, JVM exit | ≤ 1 s | The flush is one small transaction on an awake Neon |
-| Old pod gone → new container running | ≤ 1.5 s | Only the application layer of the image changes between commits, and the node already has the rest; pre-pull the image if the measurement says otherwise |
-| JVM and Spring start, Flyway validate, leases seeded, edge bound | ≤ 4 s | Measured first; class data sharing (CDS) in the image if it is over |
-| Ready → the ingress routes to it | ≤ 1.5 s | Startup and readiness probes every second |
-| The client's next attempt, and its handshake | ≤ 1.5 s | After `GOAWAY` the client tries about once a second |
-| **Total** | **≤ 9.6 s** | |
+| Step | Target | Lever | Before: phase 4 image, phase 3 deployment | After |
+|---|---|---|---|---|
+| The pod is deleted → `SIGTERM` | 0 s | No `preStop` sleep | 5.2 s, the sleep | pending |
+| Drain, with no stream in flight | < 0.1 s | Ends when streams are done | 0.2 s with one idle tunnel | pending |
+| End sessions, flush leases, stop loops, JVM exit | ≤ 1 s | The flush is one small transaction on an awake Neon | 4.2–4.5 s from the drain's end to the pod gone | pending |
+| Old pod gone → new container running | ≤ 1.5 s | Only the application layer of the image changes between commits, and the node already has the rest; pre-pull the image if the measurement says otherwise | ≤ 1 s, image already on the node | pending |
+| JVM and Spring start, Flyway validate, leases seeded, edge bound | ≤ 4 s | Class data sharing (CDS) in the image, and a two-core CPU limit | 26.4–27.9 s at one core | pending |
+| Ready → the ingress routes to it | ≤ 1.5 s | Startup and readiness probes every second | 2.1–3.6 s from the edge bound to `Ready`, readiness every 10 s | pending |
+| The client's next attempt, and its handshake | ≤ 1.5 s | After `GOAWAY` the client tries about once a second | 2.7–3.2 s from `Ready` to the client's `reconnected` | pending |
+| **Total** | **≤ 9.6 s** | | **39.8 s and 43.1 s**, same URL both times | pending |
 
 Neon is awake for the new process: the old one refreshed its leases within the last 30 seconds, and
 Neon suspends only after minutes idle.
 
-**CDS.** If startup is over budget, the image gets a class data sharing archive: Spring Boot's
-`extract` layout (already used by the Dockerfile), a training run at image build time with
-`-XX:ArchiveClassesAtExit` and `spring.context.exit=onRefresh`, and `-XX:SharedArchiveFile` at runtime.
-The training run has no database, so Flyway is off during it and Hibernate is told not to read JDBC
-metadata. Spring's own figures put the saving near a third of startup. It is the first lever because
+That holds only while a tunnel is open. The first baseline restart ran with none, so nothing had
+written a lease and Neon was idle: three starts in a row failed Flyway's connection with `Connect timed
+out`, each followed by the kubelet's back-off, and the gap came to 174 s. The next start connected in
+the usual few seconds. Startup can't finish without Postgres, so an unreachable or slow database is a
+gap with no bound.
+
+**CDS.** Startup was over budget, so the image has a class data sharing archive: Spring Boot's plain
+`extract` layout (`java -jar jburrow-server.jar` with `lib/` beside it; the launcher layout loads the
+application through a class loader of its own, which an archive can't cover), a training run at image
+build time with `-XX:ArchiveClassesAtExit`, `spring.context.exit=onRefresh` and the `prod,cds`
+profiles, and `-XX:SharedArchiveFile` at runtime. The training run has no database, so the `cds`
+profile turns Flyway and schema validation off and tells Hibernate its dialect instead of letting it
+read JDBC metadata. It saved about 40% of startup at every CPU limit measured. It is the first lever because
 it changes nothing about how the server runs. The CPU limit (one core, ADR-0013) is the second: a
 limit throttles a JVM's startup, and raising the limit doesn't raise the request.
 
@@ -900,8 +908,8 @@ The generic shape; the deployment's own runbook has the real values.
 
 | Resource | Phase 4 change |
 |---|---|
-| Deployment | No `preStop` sleep. `startupProbe` and `readinessProbe` every 1 s (the startup probe's failure threshold raised so it still allows 2 minutes). `terminationGracePeriodSeconds` stays 30. |
-| Image | A CDS archive, if checkpoint 10's measurement calls for it. Pre-pulling the image onto the node before the rollout, if the pull is a measurable part of the gap. |
+| Deployment | No `preStop` sleep. `startupProbe` and `readinessProbe` every 1 s (the startup probe's failure threshold raised so it still allows 2 minutes). `terminationGracePeriodSeconds` stays 30. The CPU limit raised from one core to two, the request unchanged (ADR-0016). |
+| Image | A CDS archive made by a training run at build time (ADR-0016). Pre-pulling the image onto the node before the rollout, if the pull is a measurable part of the gap. |
 | Database | `V2__tunnel_lease.sql`, applied by Flyway at startup like every migration. Writes every 30 s while tunnels are open keep a scale-to-zero database awake. |
 | Secret, DNS, Service, Ingress, firewall | None. |
 
@@ -932,9 +940,10 @@ wrote them, which it doesn't. So the exit test runs on the deploy after the one 
 ## Open questions
 
 - **Startup against the budget.** The budget assumes about 4 s from container start to the edge
-  bound, which nobody has measured on the production node yet. Checkpoint 10 measures it first; if CDS
-  and the CPU limit don't bring it under, the exit criterion is re-examined with the numbers in hand,
-  not quietly missed.
+  bound. Measured locally with CDS and a two-core limit it is about 6 s, which would put the gap near
+  11.6 s. Production's numbers decide; if they agree, the next levers are C1-only compilation, a third
+  core on the limit, and parallel startup work, in that order (ADR-0016), and the exit criterion is not
+  loosened to fit.
 - **The page during the gap.** Visitors get ingress-nginx's own `503` during the gap, not JBurrow's
   page. A custom error backend on the tunnel ingress could show "this tunnel is reconnecting" with
   `Retry-After`. It is a cluster-level setting; deferred until testers ask.
@@ -943,6 +952,11 @@ wrote them, which it doesn't. So the exit test runs on the deploy after the one 
   every session more `PING`s; revisit if testers notice.
 - **Reconnecting forever.** The CLI never gives up on its own. That suits an interactive tunnel and
   surprises a script that expected exit 4; `--no-reconnect` is the answer for now.
+- **Startup without the database.** Every start waits on Flyway and the lease seed, so a Neon that
+  won't connect turns a restart into minutes (the first baseline restart: 174 s, three failed
+  starts). Binding the edge before Postgres answers would mean seeding holds late, which is what makes
+  a restart safe; retrying the connection inside one start instead of crashing would at least skip
+  the kubelet's back-off. Weigh both with phase 5, which adds more startup work against Postgres.
 - **Neon's cost with leases.** Refreshes every 30 s keep Neon's compute awake whenever a tunnel is
   open. Fine at tester scale; revisit the plan, or the refresh interval, when usage is real
   (`PROJECT.md` §Open questions).
