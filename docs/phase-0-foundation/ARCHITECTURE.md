@@ -437,7 +437,8 @@ to clients, in-flight streams allowed to finish).
 - **Image:** a multi-stage `jburrow-server/Dockerfile`. The build stage runs `./mvnw -pl
   jburrow-server -am package -DskipTests` with a BuildKit cache mount for `~/.m2`. The runtime
   stage is `eclipse-temurin:21-jre`, extracts Spring Boot's layers (`-Djarmode=tools extract
-  --layers --launcher`) so dependency layers are cached between builds, runs as a non-root user
+  --layers`; phase 4 dropped `--launcher` for a class data sharing archive, ADR-0016) so dependency
+  layers are cached between builds, runs as a non-root user
   (uid 10001), sets `TZ=UTC`, exposes 7090 and 7091, and has no `HEALTHCHECK` since Kubernetes
   probes do that job. It carries `org.opencontainers.image.source=https://github.com/Wamitinewton/jburrow`,
   which links the GHCR package to the repository, plus `revision` and `version` labels. The

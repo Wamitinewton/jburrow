@@ -1,6 +1,6 @@
 # 13. A 4 GiB production pod, sized for 1,000 sessions
 
-- Status: accepted
+- Status: accepted; CPU limit amended by ADR-0016
 - Date: 2026-10-30
 
 ## Context
@@ -59,6 +59,8 @@ deployment sets the production values next to the limit they depend on, so they 
   means checking that threshold first.
 - The CPU limit stays at one core. If it becomes the bottleneck, the next step is raising it, not
   adding a pod: the server runs as one pod (ADR-0008).
+  Amended by ADR-0016: the limit becomes two cores, the request stays at 250m, for the sake of
+  startup, which a one-core limit throttles to several times its unthrottled length.
 - The node's limits add up to about 20.3 GiB of 23 GiB once this applies.
 
 ## Alternatives considered
