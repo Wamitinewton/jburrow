@@ -390,8 +390,11 @@ class ScriptedPeerTest {
         client.send(new Frame.Data(1, zeros(65_536)));
         client.send(new Frame.Data(3, zeros(1)));
 
-        server.expect(Frame.Data.class, TIMEOUT).release();
-        assertThatThrownBy(() -> server.expect(Frame.Data.class, TIMEOUT))
+        // The violation is thrown from whichever call comes next, which may be the first expect.
+        assertThatThrownBy(() -> {
+                    server.expect(Frame.Data.class, TIMEOUT).release();
+                    server.expect(Frame.Data.class, TIMEOUT);
+                })
                 .isInstanceOf(AssertionError.class)
                 .hasMessageContaining("with 65536 bytes of stream credit and 0 bytes of session credit");
     }
@@ -509,8 +512,11 @@ class ScriptedPeerTest {
         client.send(new Frame.Headers(1, OK_5));
         client.send(new Frame.Headers(1, OK_5));
 
-        server.expect(Frame.Headers.class, TIMEOUT);
-        assertThatThrownBy(() -> server.expect(Frame.Headers.class, TIMEOUT))
+        // The violation is thrown from whichever call comes next, which may be the first expect.
+        assertThatThrownBy(() -> {
+                    server.expect(Frame.Headers.class, TIMEOUT);
+                    server.expect(Frame.Headers.class, TIMEOUT);
+                })
                 .isInstanceOf(AssertionError.class)
                 .hasMessageEndingWith("a second final HEADERS on the stream");
     }
@@ -534,8 +540,12 @@ class ScriptedPeerTest {
         server.send(new Frame.Open(1, new Open(TUNNEL_ID, TunnelKind.HTTP, REMOTE, POST_5)));
         server.send(new Frame.Data(1, ascii("hello!")));
 
-        client.expect(Frame.Open.class, TIMEOUT);
-        assertThatThrownBy(() -> client.expect(Frame.Data.class, TIMEOUT))
+        // The peer throws a violation from whichever call comes next, and the DATA may already have arrived when the
+        // OPEN is expected.
+        assertThatThrownBy(() -> {
+                    client.expect(Frame.Open.class, TIMEOUT);
+                    client.expect(Frame.Data.class, TIMEOUT);
+                })
                 .isInstanceOf(AssertionError.class)
                 .hasMessage("The implementation broke an HTTP stream rule on stream 1:"
                         + " The request body is longer than its content-length");
