@@ -18,7 +18,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -117,8 +117,12 @@ class ShutdownIntegrationTest {
             assertThat(closed.code()).contains(ErrorCode.SERVER_SHUTTING_DOWN);
             stopped.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
 
-            Matcher drain = DRAIN.matcher(output.getAll());
-            assertThat(drain.find()).as("the drain's line").isTrue();
+            // The capture also holds drain lines from other servers in this JVM stopping while the test started;
+            // this server's is the last, since it is the last one stopped.
+            MatchResult drain = DRAIN.matcher(output.getAll())
+                    .results()
+                    .reduce((earlier, later) -> later)
+                    .orElseThrow(() -> new AssertionError("no drain line"));
             assertThat(drain.group(1)).as("sessions").isEqualTo("3");
             assertThat(drain.group(2)).as("streams open at GOAWAY").isEqualTo("1");
             assertThat(drain.group(3)).as("streams cut").isEqualTo("0");
